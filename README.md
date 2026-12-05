@@ -123,6 +123,25 @@ Once the two services are started, you can optionally configure an AI assistant 
 
 <img width="600px" height="auto" src="https://github.com/SamuelTallet/alpine-llama-cpp-server/blob/main/assets/alpine-llama-with-lobe-chat.png?raw=true">
 
+### Raspberry Pi 5
+
+The default image targets the ARMv8.0-A baseline so that a single tag runs on every
+Raspberry Pi. A `pi5` variant is instead compiled for the Cortex-A76 of the BCM2712
+(ARMv8.2-A with FP16 and DotProd instructions), which speeds up prompt processing
+and quantized inference:
+
+```bash
+docker run --name alpine-llama --publish 50000:8080 \
+  --env LLAMA_ARG_HF_REPO=unsloth/Qwen3-0.6B-GGUF \
+  --env LLAMA_API_KEY=sk-xxxx \
+  --env LLAMA_ARG_ALIAS=qwen3-0.6b \
+  samueltallet/alpine-llama-cpp-server:latest-pi5
+```
+
+This tag is arm64-only and requires a Raspberry Pi 5, 500, 500+ or CM5.
+It crashes with an `Illegal instruction` error on a Raspberry Pi 3 or 4, which
+lack these CPU extensions: use the default tag on those boards.
+
 ## Configuration
 
 You can pass environment variables to the Docker container to configure the Alpine LLaMA server:
