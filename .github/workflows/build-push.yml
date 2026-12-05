@@ -5,10 +5,16 @@ on:
     - cron: '0 5 * * 2'  # every Tuesday at 5 AM UTC
   workflow_dispatch: # on demand
 
-jobs:
-  build-and-push:
-    runs-on: ubuntu-latest
+concurrency:
+  group: build-push
+  cancel-in-progress: false
 
+jobs:
+  # Resolve the llama.cpp tag once, so every variant publishes the same version.
+  upstream-tag:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.get_tag.outputs.tag }}
     steps:
       - name: Checkout llama.cpp repository
         uses: actions/checkout@v6
@@ -22,12 +28,39 @@ jobs:
         working-directory: llama.cpp
         run: |
           tag=$(git describe --tags --abbrev=0) || exit $?
-          echo "tag=$tag" >> $GITHUB_OUTPUT
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+  build-and-push:
+    needs: upstream-tag
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # One image for every ARM64 board: the ARMv8.0-A baseline (Raspberry Pi 3+).
+          - key: default
+            runner: ubuntu-latest
+            platforms: linux/amd64,linux/arm64
+            arm_arch: armv8-a
+            suffix: ''
+            qemu: true
+          # Raspberry Pi 5 / 500 / CM5 (BCM2712, Cortex-A76: ARMv8.2-A + FP16 + DotProd).
+          # Built natively on a free arm64 runner: no QEMU, no emulation flakiness,
+          # and the emitted instructions can be checked on the build host itself.
+          - key: pi5
+            runner: ubuntu-24.04-arm
+            platforms: linux/arm64
+            arm_arch: armv8.2-a+fp16+dotprod
+            suffix: '-pi5'
+            qemu: false
+
+    runs-on: ${{ matrix.runner }}
+
+    steps:
       - name: Checkout my repository
         uses: actions/checkout@v6
 
-      - name: Set up QEMU # to support more platforms that amd64
+      - name: Set up QEMU # only needed to cross-build arm64 on an AMD64 runner
+        if: matrix.qemu
         uses: docker/setup-qemu-action@v4
         with:
           platforms: arm64
@@ -45,10 +78,28 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platforms }}
           build-args: |
-            LLAMA_GIT_TAG=${{ steps.get_tag.outputs.tag }}
+            LLAMA_GIT_TAG=${{ needs.upstream-tag.outputs.tag }}
+            GGML_ARM_ARCH=${{ matrix.arm_arch }}
           push: true
+          cache-from: type=gha,scope=${{ matrix.key }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.key }}
           tags: |
-            ${{ vars.DOCKERHUB_USERNAME }}/${{ vars.DOCKERHUB_REPOSITORY }}:${{ steps.get_tag.outputs.tag }}
-            ${{ vars.DOCKERHUB_USERNAME }}/${{ vars.DOCKERHUB_REPOSITORY }}:latest
+            ${{ vars.DOCKERHUB_USERNAME }}/${{ vars.DOCKERHUB_REPOSITORY }}:${{ needs.upstream-tag.outputs.tag }}${{ matrix.suffix }}
+            ${{ vars.DOCKERHUB_USERNAME }}/${{ vars.DOCKERHUB_REPOSITORY }}:latest${{ matrix.suffix }}
+
+      - name: Verify the compiled CPU features
+        # The silent failure mode that matters is build args not reaching CMake and
+        # shipping a generic binary under the :pi5 tag. objdump on an AMD64 runner
+        # cannot disassemble AArch64, so this runs on the native arm64 job only.
+        if: matrix.key == 'pi5'
+        run: |
+          image="${{ vars.DOCKERHUB_USERNAME }}/${{ vars.DOCKERHUB_REPOSITORY }}:latest-pi5"
+          docker pull --platform linux/arm64 "$image"
+          docker create --name verify "$image" >/dev/null
+          docker cp verify:/opt/llama.cpp/llama-server /tmp/llama-server
+          docker rm verify >/dev/null
+          dot=$(objdump -d /tmp/llama-server | grep -cE '\b[us]dot\b')
+          echo "sdot/udot instructions found: $dot"
+          test "$dot" -gt 0

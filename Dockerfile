@@ -8,6 +8,12 @@ ARG TARGETPLATFORM
 # The LLaMA.cpp git tag, passed by the GitHub Action, to checkout and compile.
 ARG LLAMA_GIT_TAG
 
+# The ARM CPU architecture to target for the linux/arm64 build.
+# The default (armv8-a) is the ARMv8.0-A baseline shared by every Raspberry Pi,
+# so a single image runs everywhere. Override it to use newer CPU extensions,
+# e.g. "armv8.2-a+fp16+dotprod" for the Raspberry Pi 5 (Cortex-A76).
+ARG GGML_ARM_ARCH=armv8-a
+
 # Set the working directory.
 WORKDIR /opt/llama.cpp
 
@@ -18,10 +24,11 @@ COPY source/bigstack.c /tmp/bigstack.c
 RUN \
     # Since my GitHub Action uses QEMU for the ARM64 build, I need to disable the native build.
     # Otherwise, the build will fail. See: https://github.com/ggml-org/llama.cpp/issues/10933
-    # The CPU architecture is set to "armv8-a" because it's the one used by the Raspberry Pi 3+.
+    # The CPU architecture comes from GGML_ARM_ARCH; its default of "armv8-a"
+    # is the baseline used by the Raspberry Pi 3+.
     # On AMD64, I target AVX2 to run on most CPUs.
     if [ "$TARGETPLATFORM" = "linux/arm64" ]; then \
-        set -- -DGGML_CPU_ARM_ARCH=armv8-a; \
+        set -- -DGGML_CPU_ARM_ARCH=${GGML_ARM_ARCH}; \
     else \
         set -- -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON; \
     fi && \
