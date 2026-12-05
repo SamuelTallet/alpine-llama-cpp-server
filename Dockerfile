@@ -35,7 +35,7 @@ RUN \
     cmake=~3.31 \
     linux-headers=~6.6 \
     openssl-dev=~3.3 && \
-    # Checkout the llama.cpp repository to the wanted version (git tag).
+    # Checkout the llama.cpp repository to the wanted version (git tag).
     # A shallow clone (--depth 1) is used to minimize the data transfer.
     git clone -b ${LLAMA_GIT_TAG} --depth 1 https://github.com/ggml-org/llama.cpp . && \
     # Configure the CMake build system.
@@ -86,8 +86,11 @@ COPY --from=build /opt/llama-server /opt/bigstack.so ./
 ENV LLAMA_ARG_PORT=8080
 EXPOSE 8080
 
+# Listen on all IPv4 interfaces by default, allowing access from outside the container.
+# To also listen on IPv6, set it to "::" (one dual-stack socket) or to "0.0.0.0,::".
+ENV LLAMA_ARG_HOST=0.0.0.0
+
 # Preload the stack-size fix, then run the LLaMA.cpp HTTP Server.
 ENV LD_PRELOAD=/opt/llama.cpp/bigstack.so
 
-CMD [ "/opt/llama.cpp/llama-server", "--host", "0.0.0.0", "--no-ui" ]
-# 0.0.0.0 allows the server to be accessible from outside the container.
+CMD [ "/opt/llama.cpp/llama-server", "--no-ui" ]
